@@ -19,14 +19,9 @@ interface FullScreenPanelProps {
   footer?: React.ReactNode;
 }
 
-const DRAG_BAR_HEIGHT = isWindows() || isLinux() ? 0 : 28; // px - match App.tsx
-const HEADER_HEIGHT = 64; // px - match App.tsx
+const DRAG_BAR_HEIGHT = isWindows() || isLinux() ? 0 : 28;
+const HEADER_HEIGHT = 64;
 
-/**
- * Reusable full-screen panel component
- * Handles portal rendering, header with back button, and footer
- * Uses solid theme colors without transparency
- */
 export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
   isOpen,
   title,
@@ -43,7 +38,6 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
     };
   }, [isOpen]);
 
-  // ESC 键关闭面板
   const onCloseRef = React.useRef(onClose);
 
   React.useEffect(() => {
@@ -55,21 +49,13 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // 子组件（例如 Radix 的 Select/Dialog/Dropdown）如果已经消费了 ESC，就不要再关闭整个面板
-        if (event.defaultPrevented) {
-          return;
-        }
-
-        if (isTextEditableTarget(event.target)) {
-          return; // 让输入框自己处理 ESC（比如清空、失焦等）
-        }
-
-        event.stopPropagation(); // 阻止事件继续冒泡到 window，避免触发 App.tsx 的全局监听
+        if (event.defaultPrevented) return;
+        if (isTextEditableTarget(event.target)) return;
+        event.stopPropagation();
         onCloseRef.current();
       }
     };
 
-    // 使用冒泡阶段监听，让子组件（如 Radix UI）优先处理 ESC
     window.addEventListener("keydown", handleKeyDown, false);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, false);
@@ -87,8 +73,6 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
           className="fixed inset-0 z-[60] flex flex-col"
           style={{ backgroundColor: "hsl(var(--background))" }}
         >
-          {/* Drag region - match App.tsx. Linux 上 DRAG_BAR_HEIGHT=0，
-              直接跳过整个元素；macOS 保留 28px 拖拽占位。 */}
           {DRAG_BAR_HEIGHT > 0 && (
             <div
               data-tauri-drag-region
@@ -101,9 +85,8 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
             />
           )}
 
-          {/* Header - match App.tsx */}
           <div
-            className="flex-shrink-0 flex items-center"
+            className="flex flex-shrink-0 items-center"
             {...DRAG_REGION_ATTR}
             style={
               {
@@ -114,7 +97,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
             }
           >
             <div
-              className="px-6 w-full flex items-center gap-4"
+              className="flex w-full items-center gap-4 px-6"
               {...DRAG_REGION_ATTR}
               style={{ ...DRAG_REGION_STYLE } as React.CSSProperties}
             >
@@ -123,29 +106,27 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
                 variant="outline"
                 size="icon"
                 onClick={onClose}
-                className="rounded-lg select-none"
+                className="select-none rounded-lg"
                 style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
               >
                 <ArrowLeft className="h-4 w-4" />
               </Button>
-              <h2 className="text-lg font-semibold text-foreground select-none">
+              <h2 className="select-none text-lg font-semibold text-foreground">
                 {title}
               </h2>
             </div>
           </div>
 
-          {/* Content */}
-          <div className="flex-1 overflow-y-auto scroll-overlay">
-            <div className="px-6 py-6 space-y-6 w-full">{children}</div>
+          <div className="scroll-overlay flex-1 overflow-y-auto">
+            <div className="w-full space-y-6 px-6 py-6">{children}</div>
           </div>
 
-          {/* Footer */}
           {footer && (
             <div
-              className="flex-shrink-0 py-4 border-t border-border-default"
+              className="flex-shrink-0 border-t border-border-default py-4"
               style={{ backgroundColor: "hsl(var(--background))" }}
             >
-              <div className="px-6 flex items-center justify-end gap-3">
+              <div className="flex items-center justify-end gap-3 px-6">
                 {footer}
               </div>
             </div>

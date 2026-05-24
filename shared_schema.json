@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cc-switch-light.local/shared_schema.json",
+  "title": "cc-switch-light shared contract",
+  "type": "object",
+  "required": ["version", "appIds", "providerProfiles", "launchProfiles", "extensionRegistry", "proxyRoutes"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "appIds": {
+      "type": "array",
+      "items": { "enum": ["claude", "codex"] },
+      "minItems": 2,
+      "maxItems": 2,
+      "uniqueItems": true
+    },
+    "providerProfiles": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/providerProfile" }
+    },
+    "launchProfiles": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/launchProfile" }
+    },
+    "extensionRegistry": { "$ref": "#/$defs/extensionRegistry" },
+    "proxyRoutes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/proxyRoute" }
+    }
+  },
+  "$defs": {
+    "appId": { "enum": ["claude", "codex"] },
+    "providerProfile": {
+      "type": "object",
+      "required": ["id", "app", "name", "protocol", "baseUrl", "defaultModel", "enabled"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "app": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 },
+        "protocol": { "enum": ["anthropic", "openai-compatible", "codex-responses"] },
+        "baseUrl": { "type": "string", "minLength": 1 },
+        "defaultModel": { "type": "string", "minLength": 1 },
+        "modelMap": { "type": "object", "additionalProperties": { "type": "string" } },
+        "secretRef": { "type": "string" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "launchProfile": {
+      "type": "object",
+      "required": ["id", "app", "name", "providerProfileId", "launcherName", "proxyMode"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "app": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 },
+        "providerProfileId": { "type": "string", "minLength": 1 },
+        "launcherName": { "type": "string", "minLength": 1 },
+        "mcpServerIds": { "type": "array", "items": { "type": "string" } },
+        "skillIds": { "type": "array", "items": { "type": "string" } },
+        "proxyMode": { "enum": ["profile-proxy", "direct"] }
+      }
+    },
+    "extensionRegistry": {
+      "type": "object",
+      "required": ["mcpServers", "skills"],
+      "properties": {
+        "mcpServers": { "type": "array", "items": { "$ref": "#/$defs/mcpServer" } },
+        "skills": { "type": "array", "items": { "$ref": "#/$defs/skill" } }
+      }
+    },
+    "mcpServer": {
+      "type": "object",
+      "required": ["id", "name", "config"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "config": { "type": "object" }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "required": ["id", "name", "directory"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "directory": { "type": "string" }
+      }
+    },
+    "proxyRoute": {
+      "type": "object",
+      "required": ["app", "profileId", "providerProfileId", "listenUrl"],
+      "properties": {
+        "app": { "$ref": "#/$defs/appId" },
+        "profileId": { "type": "string" },
+        "providerProfileId": { "type": "string" },
+        "listenUrl": { "type": "string" }
+      }
+    }
+  }
+}

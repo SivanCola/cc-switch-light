@@ -60,29 +60,28 @@ export function AppSwitcher({
     hermes: "Hermes",
   };
 
-  // Filter apps based on visibility settings (default all visible)
   const appsToShow = ALL_APPS.filter((app) => {
     if (!visibleApps) return true;
     return visibleApps[app];
   });
 
   return (
-    <div className="inline-flex bg-muted rounded-xl p-1 gap-1">
+    <div className="inline-flex gap-1 rounded-xl bg-muted p-1">
       {appsToShow.map((app) => {
         const badgeConfig = APP_BADGE_ICON[app];
         const BadgeIcon = badgeConfig?.icon;
         const isActive = activeApp === app;
         return (
           <button
-            key={app}
-            type="button"
-            onClick={() => handleSwitch(app)}
             className={cn(
-              "group inline-flex items-center px-3 h-8 rounded-md text-sm font-medium transition-all duration-200",
+              "group inline-flex h-8 items-center rounded-md px-3 text-sm font-medium transition-all duration-200",
               isActive
                 ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground hover:bg-background/50",
+                : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
             )}
+            key={app}
+            onClick={() => handleSwitch(app)}
+            type="button"
           >
             <span className="relative inline-flex shrink-0">
               <ProviderIcon
@@ -92,13 +91,13 @@ export function AppSwitcher({
               />
               {BadgeIcon && (
                 <span
-                  className={cn(
-                    "absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[3px] border h-[11px] w-[11px]",
-                    isActive
-                      ? "bg-background border-border text-foreground"
-                      : "bg-muted border-background text-muted-foreground group-hover:bg-background group-hover:text-foreground",
-                  )}
                   aria-hidden="true"
+                  className={cn(
+                    "absolute -bottom-0.5 -right-0.5 flex h-[11px] w-[11px] items-center justify-center rounded-[3px] border",
+                    isActive
+                      ? "border-border bg-background text-foreground"
+                      : "border-background bg-muted text-muted-foreground group-hover:bg-background group-hover:text-foreground",
+                  )}
                 >
                   <BadgeIcon
                     className="h-[8px] w-[8px]"
@@ -114,10 +113,10 @@ export function AppSwitcher({
             </span>
             <span
               className={cn(
-                "transition-all duration-200 whitespace-nowrap overflow-hidden",
+                "overflow-hidden whitespace-nowrap transition-all duration-200",
                 compact
-                  ? "max-w-0 opacity-0 ml-0"
-                  : "max-w-[90px] opacity-100 ml-2",
+                  ? "ml-0 max-w-0 opacity-0"
+                  : "ml-2 max-w-[90px] opacity-100",
               )}
             >
               {appDisplayName[app]}

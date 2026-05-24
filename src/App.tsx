@@ -1,1677 +1,1525 @@
-import { useEffect, useMemo, useState, useRef } from "react";
-import { useTranslation } from "react-i18next";
-import { motion, AnimatePresence } from "framer-motion";
-import { toast } from "sonner";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { useQueryClient } from "@tanstack/react-query";
 import {
-  Plus,
-  Settings,
-  ArrowLeft,
-  Minus,
-  Maximize2,
-  Minimize2,
-  X,
-  Book,
-  Brain,
-  Wrench,
-  RefreshCw,
+  Archive,
+  BookOpen,
+  CheckCircle2,
+  CircleOff,
+  Copy,
+  GripVertical,
   History,
-  BarChart2,
-  Download,
-  FolderArchive,
-  Search,
-  FolderOpen,
-  KeyRound,
-  Shield,
-  Cpu,
-  LayoutDashboard,
+  Loader2,
+  Paperclip,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings,
+  Terminal,
+  Trash2,
+  Wrench,
+  X,
 } from "lucide-react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Provider, VisibleApps } from "@/types";
-import type { EnvConflict } from "@/types/env";
-import { useProvidersQuery, useSettingsQuery } from "@/lib/query";
-import {
-  providersApi,
-  settingsApi,
-  type AppId,
-  type ProviderSwitchEvent,
-} from "@/lib/api";
-import { checkAllEnvConflicts, checkEnvConflicts } from "@/lib/api/env";
-import { useProviderActions } from "@/hooks/useProviderActions";
-import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
-import { hermesKeys, useOpenHermesWebUI } from "@/hooks/useHermes";
-import { hermesApi } from "@/lib/api/hermes";
-import { useProxyStatus } from "@/hooks/useProxyStatus";
-import { useAutoCompact } from "@/hooks/useAutoCompact";
-import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
-import { useLastValidValue } from "@/hooks/useLastValidValue";
-import { extractErrorMessage } from "@/utils/errorUtils";
-import { isTextEditableTarget } from "@/utils/domUtils";
-import { cn } from "@/lib/utils";
-import {
-  isWindows,
-  isLinux,
-  DRAG_REGION_ATTR,
-  DRAG_REGION_STYLE,
-} from "@/lib/platform";
 import { AppSwitcher } from "@/components/AppSwitcher";
-import { ProviderList } from "@/components/providers/ProviderList";
-import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
-import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { SettingsPage } from "@/components/settings/SettingsPage";
-import { UpdateBadge } from "@/components/UpdateBadge";
-import { EnvWarningBanner } from "@/components/env/EnvWarningBanner";
-import { ProxyToggle } from "@/components/proxy/ProxyToggle";
-import { ClaudeDesktopRouteToggle } from "@/components/proxy/ClaudeDesktopRouteToggle";
-import { FailoverToggle } from "@/components/proxy/FailoverToggle";
-import UsageScriptModal from "@/components/UsageScriptModal";
-import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
-import PromptPanel from "@/components/prompts/PromptPanel";
-import { SkillsPage } from "@/components/skills/SkillsPage";
-import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";
-import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
-import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
-import { AgentsPanel } from "@/components/agents/AgentsPanel";
-import { UniversalProviderPanel } from "@/components/universal";
-import { McpIcon } from "@/components/BrandIcons";
+import { FullScreenPanel } from "@/components/common/FullScreenPanel";
+import { ProviderIcon } from "@/components/ProviderIcon";
+import { ProviderActions } from "@/components/providers/ProviderActions";
 import { Button } from "@/components/ui/button";
-import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
-import {
-  useDisableCurrentOmo,
-  useDisableCurrentOmoSlim,
-} from "@/lib/query/omo";
-import WorkspaceFilesPanel from "@/components/workspace/WorkspaceFilesPanel";
-import EnvPanel from "@/components/openclaw/EnvPanel";
-import ToolsPanel from "@/components/openclaw/ToolsPanel";
-import AgentsDefaultsPanel from "@/components/openclaw/AgentsDefaultsPanel";
-import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import HermesMemoryPanel from "@/components/hermes/HermesMemoryPanel";
+import { cn } from "@/lib/utils";
+import type { AppId } from "@/lib/api";
 
-type View =
-  | "providers"
-  | "settings"
-  | "prompts"
-  | "skills"
-  | "skillsDiscovery"
-  | "mcp"
-  | "agents"
-  | "universal"
-  | "sessions"
-  | "workspace"
-  | "openclawEnv"
-  | "openclawTools"
-  | "openclawAgents"
-  | "hermesMemory";
+type LightAppId = "claude" | "codex";
+type View = "providers" | "launchers" | "extensions" | "proxy";
+type SheetKind = "provider" | "launcher" | "mcp" | "skill";
 
-interface WebDavSyncStatusUpdatedPayload {
-  source?: string;
-  status?: string;
-  error?: string;
+interface ProviderProfile {
+  id: string;
+  app: LightAppId;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultModel: string;
+  modelMap: Record<string, string>;
+  secretRef: string;
+  headers: Record<string, string>;
+  enabled: boolean;
 }
 
-const DEFAULT_DRAG_BAR_HEIGHT = isWindows() || isLinux() ? 0 : 28; // px
-const HEADER_HEIGHT = 64; // px
+interface LaunchProfile {
+  id: string;
+  app: LightAppId;
+  name: string;
+  providerProfileId: string;
+  launcherName: string;
+  mcpServerIds: string[];
+  skillIds: string[];
+  proxyMode: "profile-proxy" | "direct";
+}
 
-const STORAGE_KEY = "cc-switch-last-app";
-const VALID_APPS: AppId[] = [
-  "claude",
-  "claude-desktop",
-  "codex",
-  "gemini",
-  "opencode",
-  "openclaw",
-  "hermes",
-];
+interface McpServer {
+  id: string;
+  name: string;
+  config: unknown;
+}
 
-const getInitialApp = (): AppId => {
-  const saved = localStorage.getItem(STORAGE_KEY) as AppId | null;
-  if (saved && VALID_APPS.includes(saved)) {
-    return saved;
-  }
-  return "claude";
+interface SkillEntry {
+  id: string;
+  name: string;
+  directory: string;
+}
+
+interface LightState {
+  configDir: string;
+  dataPath: string;
+  binDir: string;
+  data: {
+    version: number;
+    providerProfiles: ProviderProfile[];
+    launchProfiles: LaunchProfile[];
+    extensionRegistry: {
+      mcpServers: McpServer[];
+      skills: SkillEntry[];
+    };
+  };
+  proxy: {
+    running: boolean;
+    listenUrl: string;
+  };
+  cli: {
+    claude?: string;
+    codex?: string;
+  };
+}
+
+interface EditorSheet {
+  kind: SheetKind;
+  title: string;
+}
+
+const visibleApps = {
+  claude: true,
+  "claude-desktop": false,
+  codex: true,
+  gemini: false,
+  opencode: false,
+  openclaw: false,
+  hermes: false,
 };
 
-const VIEW_STORAGE_KEY = "cc-switch-last-view";
-const VALID_VIEWS: View[] = [
-  "providers",
-  "settings",
-  "prompts",
-  "skills",
-  "skillsDiscovery",
-  "mcp",
-  "agents",
-  "universal",
-  "sessions",
-  "workspace",
-  "openclawEnv",
-  "openclawTools",
-  "openclawAgents",
-  "hermesMemory",
+const views: Array<{ id: View; label: string; icon: typeof Wrench }> = [
+  { id: "providers", label: "Providers", icon: Wrench },
+  { id: "launchers", label: "Launchers", icon: Terminal },
+  { id: "extensions", label: "MCP & Skills", icon: Paperclip },
+  { id: "proxy", label: "Proxy", icon: History },
 ];
 
-const getInitialView = (): View => {
-  const saved = localStorage.getItem(VIEW_STORAGE_KEY) as View | null;
-  if (saved && VALID_VIEWS.includes(saved)) {
-    return saved;
+const emptyProvider = (app: LightAppId): ProviderProfile => ({
+  id: `${app}-${Date.now()}`,
+  app,
+  name: app === "claude" ? "Anthropic direct" : "OpenAI direct",
+  protocol: app === "claude" ? "anthropic" : "openai-compatible",
+  baseUrl:
+    app === "claude"
+      ? "https://api.anthropic.com"
+      : "https://api.openai.com/v1",
+  defaultModel: app === "claude" ? "claude-sonnet-4-6" : "gpt-5.4",
+  modelMap: {},
+  secretRef: app === "claude" ? "${ANTHROPIC_API_KEY}" : "${OPENAI_API_KEY}",
+  headers: {},
+  enabled: true,
+});
+
+const emptyLauncher = (
+  app: LightAppId,
+  providerProfileId: string,
+): LaunchProfile => ({
+  id: `${app}-launcher-${Date.now()}`,
+  app,
+  name: app === "claude" ? "Claude main" : "Codex main",
+  providerProfileId,
+  launcherName: app === "claude" ? "claude-light" : "codex-light",
+  mcpServerIds: [],
+  skillIds: [],
+  proxyMode: "profile-proxy",
+});
+
+const providerPresetsFor = (
+  app: LightAppId,
+): Array<{ id: string; label: string; profile: ProviderProfile }> => {
+  if (app === "claude") {
+    return [
+      {
+        id: "claude-env",
+        label: "Claude API via ENV",
+        profile: {
+          ...emptyProvider("claude"),
+          id: "claude-env",
+          name: "Claude API via ENV",
+        },
+      },
+      {
+        id: "anthropic-direct",
+        label: "Anthropic direct",
+        profile: {
+          ...emptyProvider("claude"),
+          id: "anthropic-direct",
+          name: "Anthropic direct",
+          secretRef: "${ANTHROPIC_AUTH_TOKEN}",
+        },
+      },
+    ];
   }
-  return "providers";
+
+  return [
+    {
+      id: "codex-openai-env",
+      label: "OpenAI via ENV",
+      profile: {
+        ...emptyProvider("codex"),
+        id: "codex-openai-env",
+        name: "Codex OpenAI via ENV",
+      },
+    },
+    {
+      id: "openai-compatible",
+      label: "OpenAI compatible",
+      profile: {
+        ...emptyProvider("codex"),
+        id: "openai-compatible",
+        name: "OpenAI compatible",
+      },
+    },
+  ];
 };
+
+const fallbackState = (): LightState => {
+  const claudeProvider = {
+    ...emptyProvider("claude"),
+    id: "claude-env",
+    name: "Claude API via ENV",
+  };
+  const codexProvider = {
+    ...emptyProvider("codex"),
+    id: "codex-openai-env",
+    name: "Codex OpenAI via ENV",
+  };
+
+  return {
+    configDir: "~/.cc-switch-light",
+    dataPath: "~/.cc-switch-light/profiles.json",
+    binDir: "~/.cc-switch-light/bin",
+    data: {
+      version: 1,
+      providerProfiles: [claudeProvider, codexProvider],
+      launchProfiles: [
+        {
+          ...emptyLauncher("claude", claudeProvider.id),
+          id: "claude-default",
+          name: "Claude default",
+        },
+        {
+          ...emptyLauncher("codex", codexProvider.id),
+          id: "codex-default",
+          name: "Codex default",
+        },
+      ],
+      extensionRegistry: {
+        mcpServers: [],
+        skills: [],
+      },
+    },
+    proxy: { running: false, listenUrl: "http://127.0.0.1:15721" },
+    cli: {},
+  };
+};
+
+const cloneProvider = (profile: ProviderProfile): ProviderProfile => ({
+  ...profile,
+  modelMap: { ...profile.modelMap },
+  headers: { ...profile.headers },
+});
+
+const cloneLauncher = (profile: LaunchProfile): LaunchProfile => ({
+  ...profile,
+  mcpServerIds: [...profile.mcpServerIds],
+  skillIds: [...profile.skillIds],
+});
+
+const toId = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 
 function App() {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-
-  const [activeApp, setActiveApp] = useState<AppId>(getInitialApp);
-  const sharedFeatureApp: AppId =
-    activeApp === "claude-desktop" ? "claude" : activeApp;
-  const [currentView, setCurrentView] = useState<View>(getInitialView);
-  const [settingsDefaultTab, setSettingsDefaultTab] = useState("general");
-  const [isAddOpen, setIsAddOpen] = useState(false);
-  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
-
-  useEffect(() => {
-    localStorage.setItem(VIEW_STORAGE_KEY, currentView);
-  }, [currentView]);
-
-  const { data: settingsData } = useSettingsQuery();
-  const useAppWindowControls =
-    isLinux() && (settingsData?.useAppWindowControls ?? false);
-  const dragBarHeight = useAppWindowControls ? 32 : DEFAULT_DRAG_BAR_HEIGHT;
-  const contentTopOffset = dragBarHeight + HEADER_HEIGHT;
-  const visibleApps: VisibleApps = settingsData?.visibleApps ?? {
-    claude: true,
-    "claude-desktop": true,
-    codex: true,
-    gemini: true,
-    opencode: true,
-    openclaw: true,
-    hermes: true,
-  };
-
-  const getFirstVisibleApp = (): AppId => {
-    if (visibleApps.claude) return "claude";
-    if (visibleApps["claude-desktop"]) return "claude-desktop";
-    if (visibleApps.codex) return "codex";
-    if (visibleApps.gemini) return "gemini";
-    if (visibleApps.opencode) return "opencode";
-    if (visibleApps.openclaw) return "openclaw";
-    if (visibleApps.hermes) return "hermes";
-    return "claude"; // fallback
-  };
-
-  useEffect(() => {
-    if (!visibleApps[activeApp]) {
-      setActiveApp(getFirstVisibleApp());
-    }
-  }, [visibleApps, activeApp]);
-
-  // Fallback from sessions view when switching to an app without session support
-  useEffect(() => {
-    if (
-      currentView === "sessions" &&
-      sharedFeatureApp !== "claude" &&
-      sharedFeatureApp !== "codex" &&
-      sharedFeatureApp !== "opencode" &&
-      sharedFeatureApp !== "openclaw" &&
-      sharedFeatureApp !== "gemini" &&
-      sharedFeatureApp !== "hermes"
-    ) {
-      setCurrentView("providers");
-    }
-  }, [sharedFeatureApp, currentView]);
-
-  const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
-  const [usageProvider, setUsageProvider] = useState<Provider | null>(null);
-  const [confirmAction, setConfirmAction] = useState<{
-    provider: Provider;
-    action: "remove" | "delete";
-  } | null>(null);
-  const [envConflicts, setEnvConflicts] = useState<EnvConflict[]>([]);
-  const [showEnvBanner, setShowEnvBanner] = useState(false);
-
-  const effectiveEditingProvider = useLastValidValue(editingProvider);
-  const effectiveUsageProvider = useLastValidValue(usageProvider);
-
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const isToolbarCompact = useAutoCompact(toolbarRef);
-
-  useUsageCacheBridge();
-
-  const promptPanelRef = useRef<any>(null);
-  const mcpPanelRef = useRef<any>(null);
-  const skillsPageRef = useRef<any>(null);
-  const unifiedSkillsPanelRef = useRef<any>(null);
-  const addActionButtonClass =
-    "bg-orange-500 hover:bg-orange-600 dark:bg-orange-500 dark:hover:bg-orange-600 text-white shadow-lg shadow-orange-500/30 dark:shadow-orange-500/40 rounded-full w-8 h-8";
-
-  const {
-    isRunning: isProxyRunning,
-    takeoverStatus,
-    status: proxyStatus,
-  } = useProxyStatus();
-  const isCurrentAppTakeoverActive = takeoverStatus?.[activeApp] || false;
-  const activeProviderId = useMemo(() => {
-    const target = proxyStatus?.active_targets?.find(
-      (t) => t.app_type === activeApp,
-    );
-    return target?.provider_id;
-  }, [proxyStatus?.active_targets, activeApp]);
-
-  const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
-    isProxyRunning,
-  });
-  const providers = useMemo(() => data?.providers ?? {}, [data]);
-  const currentProviderId = data?.currentProviderId ?? "";
-  const isOpenClawView =
-    activeApp === "openclaw" &&
-    (currentView === "providers" ||
-      currentView === "workspace" ||
-      currentView === "sessions" ||
-      currentView === "openclawEnv" ||
-      currentView === "openclawTools" ||
-      currentView === "openclawAgents");
-  const { data: openclawHealthWarnings = [] } =
-    useOpenClawHealth(isOpenClawView);
-  const hasSkillsSupport = sharedFeatureApp !== "openclaw";
-  const hasSessionSupport =
-    sharedFeatureApp === "claude" ||
-    sharedFeatureApp === "codex" ||
-    sharedFeatureApp === "opencode" ||
-    sharedFeatureApp === "openclaw" ||
-    sharedFeatureApp === "gemini" ||
-    sharedFeatureApp === "hermes";
-
-  const {
-    addProvider,
-    updateProvider,
-    switchProvider,
-    deleteProvider,
-    saveUsageScript,
-    setAsDefaultModel,
-  } = useProviderActions(
-    activeApp,
-    isProxyRunning,
-    isProxyRunning && isCurrentAppTakeoverActive,
+  const [state, setState] = useState<LightState | null>(null);
+  const [activeApp, setActiveApp] = useState<LightAppId>("claude");
+  const [currentView, setCurrentView] = useState<View>("providers");
+  const [selectedProviderId, setSelectedProviderId] = useState("");
+  const [selectedLauncherId, setSelectedLauncherId] = useState("");
+  const [providerDraft, setProviderDraft] = useState<ProviderProfile>(
+    emptyProvider("claude"),
   );
-
-  const disableOmoMutation = useDisableCurrentOmo();
-  const handleDisableOmo = () => {
-    disableOmoMutation.mutate(undefined, {
-      onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
-      },
-      onError: (error: Error) => {
-        toast.error(
-          t("omo.disableFailed", {
-            defaultValue: "停用 OMO 失败: {{error}}",
-            error: extractErrorMessage(error),
-          }),
-        );
-      },
-    });
-  };
-
-  const disableOmoSlimMutation = useDisableCurrentOmoSlim();
-  const handleDisableOmoSlim = () => {
-    disableOmoSlimMutation.mutate(undefined, {
-      onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
-      },
-      onError: (error: Error) => {
-        toast.error(
-          t("omo.disableFailed", {
-            defaultValue: "停用 OMO 失败: {{error}}",
-            error: extractErrorMessage(error),
-          }),
-        );
-      },
-    });
-  };
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    let active = true;
-
-    const setupListener = async () => {
-      try {
-        const off = await providersApi.onSwitched(
-          async (event: ProviderSwitchEvent) => {
-            if (event.appType === activeApp) {
-              await refetch();
-            }
-          },
-        );
-        if (!active) {
-          off();
-          return;
-        }
-        unsubscribe = off;
-      } catch (error) {
-        console.error("[App] Failed to subscribe provider switch event", error);
-      }
-    };
-
-    void setupListener();
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, [activeApp, refetch]);
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    let active = true;
-
-    const setupListener = async () => {
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        const off = await listen("universal-provider-synced", async () => {
-          await queryClient.invalidateQueries({ queryKey: ["providers"] });
-          try {
-            await providersApi.updateTrayMenu();
-          } catch (error) {
-            console.error("[App] Failed to update tray menu", error);
-          }
-        });
-        if (!active) {
-          off();
-          return;
-        }
-        unsubscribe = off;
-      } catch (error) {
-        console.error(
-          "[App] Failed to subscribe universal-provider-synced event",
-          error,
-        );
-      }
-    };
-
-    void setupListener();
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, [queryClient]);
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    let active = true;
-
-    const setupListener = async () => {
-      try {
-        const off = await listen(
-          "webdav-sync-status-updated",
-          async (event) => {
-            const payload = (event.payload ??
-              {}) as WebDavSyncStatusUpdatedPayload;
-            await queryClient.invalidateQueries({ queryKey: ["settings"] });
-
-            if (payload.source !== "auto" || payload.status !== "error") {
-              return;
-            }
-
-            toast.error(
-              t("settings.webdavSync.autoSyncFailedToast", {
-                error: payload.error || t("common.unknown"),
-              }),
-            );
-          },
-        );
-        if (!active) {
-          off();
-          return;
-        }
-        unsubscribe = off;
-      } catch (error) {
-        console.error(
-          "[App] Failed to subscribe webdav-sync-status-updated event",
-          error,
-        );
-      }
-    };
-
-    void setupListener();
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, [queryClient, t]);
-
-  // Listen for proxy-official-warning: warn when takeover is enabled with an official provider
-  useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    let active = true;
-
-    const setup = async () => {
-      const off = await listen("proxy-official-warning", (event) => {
-        const { providerName } = event.payload as {
-          appType: string;
-          providerName: string;
-        };
-        toast.warning(
-          t("notifications.proxyOfficialWarning", {
-            name: providerName,
-            defaultValue: `当前供应商 ${providerName} 是官方供应商，建议切换到第三方供应商后再使用代理接管`,
-          }),
-          { duration: 8000 },
-        );
-      });
-      if (!active) {
-        off();
-        return;
-      }
-      unsubscribe = off;
-    };
-
-    void setup();
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, [t]);
-
-  useEffect(() => {
-    let active = true;
-    let unlistenResize: (() => void) | undefined;
-
-    const setupWindowStateSync = async () => {
-      try {
-        const currentWindow = getCurrentWindow();
-        const syncWindowMaximizedState = async () => {
-          const maximized = await currentWindow.isMaximized();
-          if (active) {
-            setIsWindowMaximized(maximized);
-          }
-        };
-
-        await syncWindowMaximizedState();
-        unlistenResize = await currentWindow.onResized(() => {
-          void syncWindowMaximizedState();
-        });
-      } catch (error) {
-        console.error("[App] Failed to sync window maximized state", error);
-      }
-    };
-
-    void setupWindowStateSync();
-    return () => {
-      active = false;
-      unlistenResize?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    // settingsData 未加载时跳过，避免用 fallback false 覆盖 Rust 侧已设好的装饰状态
-    if (!settingsData) return;
-
-    const syncWindowDecorations = async () => {
-      try {
-        await getCurrentWindow().setDecorations(!useAppWindowControls);
-      } catch (error) {
-        console.error("[App] Failed to update window decorations", error);
-      }
-    };
-
-    void syncWindowDecorations();
-  }, [useAppWindowControls, settingsData]);
-
-  useEffect(() => {
-    const checkEnvOnStartup = async () => {
-      try {
-        const allConflicts = await checkAllEnvConflicts();
-        const flatConflicts = Object.values(allConflicts).flat();
-
-        if (flatConflicts.length > 0) {
-          setEnvConflicts(flatConflicts);
-          const dismissed = sessionStorage.getItem("env_banner_dismissed");
-          if (!dismissed) {
-            setShowEnvBanner(true);
-          }
-        }
-      } catch (error) {
-        console.error(
-          "[App] Failed to check environment conflicts on startup:",
-          error,
-        );
-      }
-    };
-
-    checkEnvOnStartup();
-  }, []);
-
-  useEffect(() => {
-    const checkMigration = async () => {
-      try {
-        const migrated = await invoke<boolean>("get_migration_result");
-        if (migrated) {
-          toast.success(
-            t("migration.success", { defaultValue: "配置迁移成功" }),
-            { closeButton: true },
-          );
-        }
-      } catch (error) {
-        console.error("[App] Failed to check migration result:", error);
-      }
-    };
-
-    checkMigration();
-  }, [t]);
-
-  useEffect(() => {
-    const checkSkillsMigration = async () => {
-      try {
-        const result = await invoke<{ count: number; error?: string } | null>(
-          "get_skills_migration_result",
-        );
-        if (result?.error) {
-          toast.error(t("migration.skillsFailed"), {
-            description: t("migration.skillsFailedDescription"),
-            closeButton: true,
-          });
-          console.error("[App] Skills SSOT migration failed:", result.error);
-          return;
-        }
-        if (result && result.count > 0) {
-          toast.success(t("migration.skillsSuccess", { count: result.count }), {
-            closeButton: true,
-          });
-          await queryClient.invalidateQueries({ queryKey: ["skills"] });
-        }
-      } catch (error) {
-        console.error("[App] Failed to check skills migration result:", error);
-      }
-    };
-
-    checkSkillsMigration();
-  }, [t, queryClient]);
-
-  useEffect(() => {
-    const checkEnvOnSwitch = async () => {
-      try {
-        const conflicts = await checkEnvConflicts(activeApp);
-
-        if (conflicts.length > 0) {
-          setEnvConflicts((prev) => {
-            const existingKeys = new Set(
-              prev.map((c) => `${c.varName}:${c.sourcePath}`),
-            );
-            const newConflicts = conflicts.filter(
-              (c) => !existingKeys.has(`${c.varName}:${c.sourcePath}`),
-            );
-            return [...prev, ...newConflicts];
-          });
-          const dismissed = sessionStorage.getItem("env_banner_dismissed");
-          if (!dismissed) {
-            setShowEnvBanner(true);
-          }
-        }
-      } catch (error) {
-        console.error(
-          "[App] Failed to check environment conflicts on app switch:",
-          error,
-        );
-      }
-    };
-
-    checkEnvOnSwitch();
-  }, [activeApp]);
-
-  const currentViewRef = useRef(currentView);
-
-  useEffect(() => {
-    currentViewRef.current = currentView;
-  }, [currentView]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "," && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        setCurrentView("settings");
-        return;
-      }
-
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-
-      if (document.body.style.overflow === "hidden") return;
-
-      const view = currentViewRef.current;
-      if (view === "providers") return;
-
-      if (isTextEditableTarget(event.target)) return;
-
-      event.preventDefault();
-      setCurrentView(view === "skillsDiscovery" ? "skills" : "providers");
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
-
-  const [launchDashboardOpen, setLaunchDashboardOpen] = useState(false);
-  const openHermesWebUI = useOpenHermesWebUI(() =>
-    setLaunchDashboardOpen(true),
+  const [launcherDraft, setLauncherDraft] = useState<LaunchProfile>(
+    emptyLauncher("claude", ""),
   );
+  const [mcpName, setMcpName] = useState("filesystem");
+  const [mcpDraft, setMcpDraft] = useState(
+    '{\n  "command": "npx",\n  "args": ["-y", "@modelcontextprotocol/server-filesystem"]\n}',
+  );
+  const [skillDirectory, setSkillDirectory] = useState("");
+  const [sheet, setSheet] = useState<EditorSheet | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
 
-  const handleOpenWebsite = async (url: string) => {
-    try {
-      await settingsApi.openExternal(url);
-    } catch (error) {
-      const detail =
-        extractErrorMessage(error) ||
-        t("notifications.openLinkFailed", {
-          defaultValue: "链接打开失败",
-        });
-      toast.error(detail);
-    }
-  };
+  const providers = useMemo(
+    () =>
+      state?.data.providerProfiles.filter((item) => item.app === activeApp) ??
+      [],
+    [activeApp, state?.data.providerProfiles],
+  );
+  const launchers = useMemo(
+    () =>
+      state?.data.launchProfiles.filter((item) => item.app === activeApp) ?? [],
+    [activeApp, state?.data.launchProfiles],
+  );
+  const mcpServers = state?.data.extensionRegistry.mcpServers ?? [];
+  const skills = state?.data.extensionRegistry.skills ?? [];
+  const selectedProvider =
+    providers.find((item) => item.id === selectedProviderId) ?? providers[0];
+  const selectedLauncher =
+    launchers.find((item) => item.id === selectedLauncherId) ?? launchers[0];
 
-  const handleEditProvider = async ({
-    provider,
-    originalId,
-  }: {
-    provider: Provider;
-    originalId?: string;
-  }) => {
-    await updateProvider(provider, originalId);
-    setEditingProvider(null);
-  };
+  useEffect(() => {
+    void refresh();
+  }, []);
 
-  const handleConfirmAction = async () => {
-    if (!confirmAction) return;
-    const { provider, action } = confirmAction;
+  useEffect(() => {
+    if (sheet?.kind === "provider" && !selectedProviderId) return;
 
-    if (action === "remove") {
-      // Remove from live config only (for additive mode apps like OpenCode/OpenClaw)
-      // Does NOT delete from database - provider remains in the list
-      await providersApi.removeFromLiveConfig(provider.id, activeApp);
-      // Invalidate queries to refresh the isInConfig state
-      if (activeApp === "opencode") {
-        await queryClient.invalidateQueries({
-          queryKey: ["opencodeLiveProviderIds"],
-        });
-      } else if (activeApp === "openclaw") {
-        await queryClient.invalidateQueries({
-          queryKey: openclawKeys.liveProviderIds,
-        });
-        await queryClient.invalidateQueries({
-          queryKey: openclawKeys.health,
-        });
-      } else if (activeApp === "hermes") {
-        await queryClient.invalidateQueries({
-          queryKey: hermesKeys.liveProviderIds,
-        });
-      }
-      toast.success(
-        t("notifications.removeFromConfigSuccess", {
-          defaultValue: "已从配置移除",
-        }),
-        { closeButton: true },
-      );
-    } else {
-      await deleteProvider(provider.id);
-    }
-    setConfirmAction(null);
-  };
-
-  const generateUniqueProviderCopyKey = (
-    originalKey: string,
-    existingKeys: string[],
-  ): string => {
-    const baseKey = `${originalKey}-copy`;
-
-    if (!existingKeys.includes(baseKey)) {
-      return baseKey;
-    }
-
-    let counter = 2;
-    while (existingKeys.includes(`${baseKey}-${counter}`)) {
-      counter++;
-    }
-    return `${baseKey}-${counter}`;
-  };
-
-  const handleDuplicateProvider = async (provider: Provider) => {
-    const newSortIndex =
-      provider.sortIndex !== undefined ? provider.sortIndex + 1 : undefined;
-
-    const duplicatedProvider: Omit<Provider, "id" | "createdAt"> & {
-      providerKey?: string;
-      addToLive?: boolean;
-    } = {
-      name: `${provider.name} copy`,
-      settingsConfig: JSON.parse(JSON.stringify(provider.settingsConfig)), // 深拷贝
-      websiteUrl: provider.websiteUrl,
-      category: provider.category,
-      sortIndex: newSortIndex, // 复制原 sortIndex + 1
-      meta: provider.meta
-        ? JSON.parse(JSON.stringify(provider.meta))
-        : undefined, // 深拷贝
-      icon: provider.icon,
-      iconColor: provider.iconColor,
-    };
-
+    const nextProvider = providers[0];
     if (
-      activeApp === "opencode" ||
-      activeApp === "openclaw" ||
-      activeApp === "hermes"
+      !selectedProviderId ||
+      !providers.some((item) => item.id === selectedProviderId)
     ) {
-      let liveProviderIds: string[] = [];
-      try {
-        liveProviderIds =
-          activeApp === "opencode"
-            ? await queryClient.ensureQueryData({
-                queryKey: ["opencodeLiveProviderIds"],
-                queryFn: () => providersApi.getOpenCodeLiveProviderIds(),
-              })
-            : activeApp === "openclaw"
-              ? await queryClient.ensureQueryData({
-                  queryKey: openclawKeys.liveProviderIds,
-                  queryFn: () => providersApi.getOpenClawLiveProviderIds(),
-                })
-              : await queryClient.ensureQueryData({
-                  queryKey: hermesKeys.liveProviderIds,
-                  queryFn: () => providersApi.getHermesLiveProviderIds(),
-                });
-      } catch (error) {
-        console.error(
-          "[App] Failed to load live provider IDs for duplication",
-          error,
-        );
-        const errorMessage = extractErrorMessage(error);
-        toast.error(
-          t("provider.duplicateLiveIdsLoadFailed", {
-            defaultValue: "读取配置中的供应商标识失败，请先修复配置后再试",
-          }) + (errorMessage ? `: ${errorMessage}` : ""),
-        );
-        return;
-      }
-      const existingKeys = Array.from(
-        new Set([...Object.keys(providers), ...liveProviderIds]),
+      setSelectedProviderId(nextProvider?.id ?? "");
+      setProviderDraft(
+        nextProvider ? cloneProvider(nextProvider) : emptyProvider(activeApp),
       );
-      duplicatedProvider.providerKey = generateUniqueProviderCopyKey(
-        provider.id,
-        existingKeys,
+    }
+  }, [activeApp, providers, selectedProviderId, sheet?.kind]);
+
+  useEffect(() => {
+    const nextLauncher = launchers[0];
+    if (
+      !selectedLauncherId ||
+      !launchers.some((item) => item.id === selectedLauncherId)
+    ) {
+      setSelectedLauncherId(nextLauncher?.id ?? "");
+      setLauncherDraft(
+        nextLauncher
+          ? cloneLauncher(nextLauncher)
+          : emptyLauncher(activeApp, providers[0]?.id ?? ""),
       );
-      duplicatedProvider.addToLive = false;
     }
+  }, [activeApp, launchers, providers, selectedLauncherId]);
 
-    if (provider.sortIndex !== undefined) {
-      const updates = Object.values(providers)
-        .filter(
-          (p) =>
-            p.sortIndex !== undefined &&
-            p.sortIndex >= newSortIndex! &&
-            p.id !== provider.id,
-        )
-        .map((p) => ({
-          id: p.id,
-          sortIndex: p.sortIndex! + 1,
-        }));
-
-      if (updates.length > 0) {
-        try {
-          await providersApi.updateSortOrder(updates, activeApp);
-        } catch (error) {
-          console.error("[App] Failed to update sort order", error);
-          toast.error(
-            t("provider.sortUpdateFailed", {
-              defaultValue: "排序更新失败",
-            }),
-          );
-          return; // 如果排序更新失败，不继续添加
-        }
-      }
-    }
-
-    await addProvider(duplicatedProvider);
-  };
-
-  const handleOpenTerminal = async (provider: Provider) => {
+  async function refresh() {
     try {
-      const selectedDir = await settingsApi.pickDirectory();
-      if (!selectedDir) {
-        return;
-      }
-
-      await providersApi.openTerminal(provider.id, activeApp, {
-        cwd: selectedDir,
-      });
-      toast.success(
-        t("provider.terminalOpened", {
-          defaultValue: "终端已打开",
-        }),
-      );
-    } catch (error) {
-      console.error("[App] Failed to open terminal", error);
-      const errorMessage = extractErrorMessage(error);
-      toast.error(
-        t("provider.terminalOpenFailed", {
-          defaultValue: "打开终端失败",
-        }) + (errorMessage ? `: ${errorMessage}` : ""),
-      );
+      setState(await invoke<LightState>("get_light_state"));
+    } catch {
+      setState(fallbackState());
     }
-  };
+  }
 
-  const handleImportSuccess = async () => {
+  async function runAction(
+    action: () => Promise<string | void>,
+    close = false,
+  ) {
+    setBusy(true);
+    setMessage("");
     try {
-      await queryClient.invalidateQueries({
-        queryKey: ["providers"],
-        refetchType: "all",
-      });
-      await queryClient.refetchQueries({
-        queryKey: ["providers"],
-        type: "all",
-      });
+      const result = await action();
+      await refresh();
+      if (close) setSheet(null);
+      setMessage(result ?? "已保存");
     } catch (error) {
-      console.error("[App] Failed to refresh providers after import", error);
-      await refetch();
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
     }
-    try {
-      await providersApi.updateTrayMenu();
-    } catch (error) {
-      console.error("[App] Failed to refresh tray menu", error);
-    }
-  };
+  }
 
-  const notifyWindowControlError = (error: unknown) => {
-    toast.error(
-      t("notifications.windowControlFailed", {
-        defaultValue: "窗口控制失败：{{error}}",
-        error: extractErrorMessage(error),
-      }),
+  function switchApp(app: AppId) {
+    if (app !== "claude" && app !== "codex") return;
+    setActiveApp(app);
+    setSheet(null);
+  }
+
+  function openProvider(profile?: ProviderProfile) {
+    setProviderDraft(
+      profile ? cloneProvider(profile) : emptyProvider(activeApp),
     );
-  };
+    setSelectedProviderId(profile?.id ?? "");
+    setSheet({
+      kind: "provider",
+      title: profile ? "编辑 Provider" : "新增 Provider",
+    });
+  }
 
-  const handleWindowMinimize = async () => {
-    try {
-      await getCurrentWindow().minimize();
-    } catch (error) {
-      console.error("[App] Failed to minimize window", error);
-      notifyWindowControlError(error);
-    }
-  };
-
-  const handleWindowToggleMaximize = async () => {
-    try {
-      const currentWindow = getCurrentWindow();
-      await currentWindow.toggleMaximize();
-      setIsWindowMaximized(await currentWindow.isMaximized());
-    } catch (error) {
-      console.error("[App] Failed to toggle maximize", error);
-      notifyWindowControlError(error);
-    }
-  };
-
-  const handleWindowClose = async () => {
-    try {
-      await getCurrentWindow().close();
-    } catch (error) {
-      console.error("[App] Failed to close window", error);
-      notifyWindowControlError(error);
-    }
-  };
-
-  const renderContent = () => {
-    const content = (() => {
-      switch (currentView) {
-        case "settings":
-          return (
-            <SettingsPage
-              open={true}
-              onOpenChange={() => setCurrentView("providers")}
-              onImportSuccess={handleImportSuccess}
-              defaultTab={settingsDefaultTab}
-            />
-          );
-        case "prompts":
-          return (
-            <PromptPanel
-              ref={promptPanelRef}
-              open={true}
-              onOpenChange={() => setCurrentView("providers")}
-              appId={sharedFeatureApp}
-            />
-          );
-        case "hermesMemory":
-          return <HermesMemoryPanel />;
-        case "skills":
-          return (
-            <UnifiedSkillsPanel
-              ref={unifiedSkillsPanelRef}
-              onOpenDiscovery={() => setCurrentView("skillsDiscovery")}
-              currentApp={
-                sharedFeatureApp === "openclaw" ? "claude" : sharedFeatureApp
-              }
-            />
-          );
-        case "skillsDiscovery":
-          return (
-            <SkillsPage
-              ref={skillsPageRef}
-              initialApp={
-                sharedFeatureApp === "openclaw" ? "claude" : sharedFeatureApp
-              }
-            />
-          );
-        case "mcp":
-          return (
-            <UnifiedMcpPanel
-              ref={mcpPanelRef}
-              onOpenChange={() => setCurrentView("providers")}
-            />
-          );
-        case "agents":
-          return (
-            <AgentsPanel onOpenChange={() => setCurrentView("providers")} />
-          );
-        case "universal":
-          return (
-            <div className="px-6 pt-4">
-              <UniversalProviderPanel />
-            </div>
-          );
-
-        case "sessions":
-          return (
-            <SessionManagerPage
-              key={sharedFeatureApp}
-              appId={sharedFeatureApp}
-            />
-          );
-        case "workspace":
-          return <WorkspaceFilesPanel />;
-        case "openclawEnv":
-          return <EnvPanel />;
-        case "openclawTools":
-          return <ToolsPanel />;
-        case "openclawAgents":
-          return <AgentsDefaultsPanel />;
-        default:
-          return (
-            <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden">
-              <div className="flex-1 overflow-y-auto overflow-x-hidden pb-12 px-1">
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={activeApp}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    className="space-y-4"
-                  >
-                    <ProviderList
-                      providers={providers}
-                      currentProviderId={currentProviderId}
-                      appId={activeApp}
-                      isLoading={isLoading}
-                      isProxyRunning={isProxyRunning}
-                      isProxyTakeover={
-                        isProxyRunning && isCurrentAppTakeoverActive
-                      }
-                      activeProviderId={activeProviderId}
-                      onSwitch={switchProvider}
-                      onEdit={(provider) => {
-                        setEditingProvider(provider);
-                      }}
-                      onDelete={(provider) =>
-                        setConfirmAction({ provider, action: "delete" })
-                      }
-                      onRemoveFromConfig={
-                        activeApp === "opencode" ||
-                        activeApp === "openclaw" ||
-                        activeApp === "hermes"
-                          ? (provider) =>
-                              setConfirmAction({ provider, action: "remove" })
-                          : undefined
-                      }
-                      onDisableOmo={
-                        activeApp === "opencode" ? handleDisableOmo : undefined
-                      }
-                      onDisableOmoSlim={
-                        activeApp === "opencode"
-                          ? handleDisableOmoSlim
-                          : undefined
-                      }
-                      onDuplicate={handleDuplicateProvider}
-                      onConfigureUsage={setUsageProvider}
-                      onOpenWebsite={handleOpenWebsite}
-                      onOpenTerminal={
-                        activeApp === "claude" ? handleOpenTerminal : undefined
-                      }
-                      onCreate={() => setIsAddOpen(true)}
-                      onSetAsDefault={
-                        activeApp === "openclaw"
-                          ? setAsDefaultModel
-                          : activeApp === "hermes"
-                            ? switchProvider
-                            : undefined
-                      }
-                    />
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-            </div>
-          );
-      }
-    })();
-
-    return (
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={currentView}
-          className="flex-1 min-h-0"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-        >
-          {content}
-        </motion.div>
-      </AnimatePresence>
+  function openLauncher(profile?: LaunchProfile) {
+    setLauncherDraft(
+      profile
+        ? cloneLauncher(profile)
+        : emptyLauncher(activeApp, providers[0]?.id ?? ""),
     );
-  };
+    setSelectedLauncherId(profile?.id ?? "");
+    setSheet({
+      kind: "launcher",
+      title: profile ? "编辑 Launcher" : "新增 Launcher",
+    });
+  }
+
+  function primaryAction() {
+    if (currentView === "providers") openProvider();
+    if (currentView === "launchers") openLauncher();
+    if (currentView === "extensions") {
+      setSheet({ kind: "mcp", title: "新增 MCP Server" });
+    }
+    if (currentView === "proxy") {
+      void toggleProxy();
+    }
+  }
+
+  async function toggleProxy() {
+    await runAction(async () => {
+      if (state?.proxy.running) {
+        await invoke("stop_profile_proxy");
+        return "Proxy 已停止";
+      }
+      await invoke("start_profile_proxy");
+      return "Proxy 已启动";
+    });
+  }
+
+  async function copyText(text: string) {
+    await navigator.clipboard?.writeText(text);
+    setMessage("已复制");
+  }
 
   return (
-    <div
-      className="flex flex-col h-screen overflow-hidden bg-background text-foreground selection:bg-primary/30 pb-4"
-      style={{ overflowX: "hidden", paddingTop: contentTopOffset }}
-    >
-      {(dragBarHeight > 0 || useAppWindowControls) && (
-        <div
-          className="fixed top-0 left-0 right-0 z-[70] flex items-center justify-end px-2"
+    <main className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+      <section className="flex min-h-0 w-full flex-col overflow-hidden">
+        <header
+          className="grid min-h-[116px] grid-cols-[minmax(220px,1fr)_auto_minmax(220px,1fr)] items-center gap-6 px-[50px] pb-5 pt-[34px]"
           data-tauri-drag-region
-          style={{ WebkitAppRegion: "drag", height: dragBarHeight } as any}
         >
-          {useAppWindowControls && (
-            <div
-              className="flex items-center gap-1"
-              style={{ WebkitAppRegion: "no-drag" } as any}
+          <div className="flex min-w-0 items-center gap-3">
+            <h1 className="truncate text-[26px] font-bold tracking-normal text-blue-500">
+              CC Switch
+            </h1>
+            <button
+              className="no-drag grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => setCurrentView("proxy")}
+              title="设置"
+              type="button"
             >
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void handleWindowMinimize()}
-                title={t("header.windowMinimize")}
-                className="h-7 w-7"
-              >
-                <Minus className="w-4 h-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void handleWindowToggleMaximize()}
-                title={
-                  isWindowMaximized
-                    ? t("header.windowRestore")
-                    : t("header.windowMaximize")
-                }
-                className="h-7 w-7"
-              >
-                {isWindowMaximized ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void handleWindowClose()}
-                title={t("header.windowClose")}
-                className="h-7 w-7 hover:bg-red-500/15 hover:text-red-500"
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-      {showEnvBanner && envConflicts.length > 0 && (
-        <EnvWarningBanner
-          conflicts={envConflicts}
-          onDismiss={() => {
-            setShowEnvBanner(false);
-            sessionStorage.setItem("env_banner_dismissed", "true");
-          }}
-          onDeleted={async () => {
-            try {
-              const allConflicts = await checkAllEnvConflicts();
-              const flatConflicts = Object.values(allConflicts).flat();
-              setEnvConflicts(flatConflicts);
-              if (flatConflicts.length === 0) {
-                setShowEnvBanner(false);
-              }
-            } catch (error) {
-              console.error(
-                "[App] Failed to re-check conflicts after deletion:",
-                error,
-              );
-            }
-          }}
-        />
-      )}
-
-      <header
-        className="fixed z-50 w-full transition-all duration-300 bg-background/80 backdrop-blur-md"
-        {...DRAG_REGION_ATTR}
-        style={
-          {
-            ...DRAG_REGION_STYLE,
-            top: dragBarHeight,
-            height: HEADER_HEIGHT,
-          } as any
-        }
-      >
-        <div
-          className="flex h-full items-center justify-between gap-2 px-6"
-          {...DRAG_REGION_ATTR}
-          style={{ ...DRAG_REGION_STYLE } as any}
-        >
-          <div
-            className="flex items-center gap-1"
-            style={{ WebkitAppRegion: "no-drag" } as any}
-          >
-            {currentView !== "providers" ? (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() =>
-                    setCurrentView(
-                      currentView === "skillsDiscovery"
-                        ? "skills"
-                        : "providers",
-                    )
-                  }
-                  className="mr-2 rounded-lg"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </Button>
-                <h1 className="text-lg font-semibold">
-                  {currentView === "settings" && t("settings.title")}
-                  {currentView === "prompts" &&
-                    t("prompts.title", {
-                      appName: t(`apps.${sharedFeatureApp}`),
-                    })}
-                  {currentView === "skills" && t("skills.title")}
-                  {currentView === "skillsDiscovery" && t("skills.title")}
-                  {currentView === "mcp" && t("mcp.unifiedPanel.title")}
-                  {currentView === "agents" && t("agents.title")}
-                  {currentView === "universal" &&
-                    t("universalProvider.title", {
-                      defaultValue: "统一供应商",
-                    })}
-                  {currentView === "sessions" && t("sessionManager.title")}
-                  {currentView === "workspace" && t("workspace.title")}
-                  {currentView === "openclawEnv" && t("openclaw.env.title")}
-                  {currentView === "openclawTools" && t("openclaw.tools.title")}
-                  {currentView === "openclawAgents" &&
-                    t("openclaw.agents.title")}
-                  {currentView === "hermesMemory" && t("hermes.memory.title")}
-                </h1>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <div className="relative inline-flex items-center">
-                  <a
-                    href="https://ccswitch.io"
-                    target="_blank"
-                    rel="noreferrer"
-                    className={cn(
-                      "text-xl font-semibold transition-colors",
-                      isProxyRunning && isCurrentAppTakeoverActive
-                        ? "text-emerald-500 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-300"
-                        : "text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300",
-                    )}
-                  >
-                    CC Switch
-                  </a>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => {
-                    setSettingsDefaultTab("general");
-                    setCurrentView("settings");
-                  }}
-                  title={t("common.settings")}
-                  className="hover:bg-black/5 dark:hover:bg-white/5"
-                >
-                  <Settings className="w-4 h-4" />
-                </Button>
-                <UpdateBadge
-                  onClick={() => {
-                    setSettingsDefaultTab("about");
-                    setCurrentView("settings");
-                  }}
-                />
-                {isCurrentAppTakeoverActive && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => {
-                      setSettingsDefaultTab("usage");
-                      setCurrentView("settings");
-                    }}
-                    title={t("usage.title", {
-                      defaultValue: "使用统计",
-                    })}
-                    className="hover:bg-black/5 dark:hover:bg-white/5"
-                  >
-                    <BarChart2 className="w-4 h-4" />
-                  </Button>
-                )}
-              </div>
-            )}
+              <Settings className="h-5 w-5" />
+            </button>
           </div>
 
-          <div className="flex flex-1 min-w-0 items-center justify-end gap-1.5">
-            {currentView === "providers" &&
-              activeApp !== "opencode" &&
-              activeApp !== "openclaw" &&
-              activeApp !== "hermes" && (
-                <div
-                  className="flex shrink-0 items-center gap-1.5"
-                  style={{ WebkitAppRegion: "no-drag" } as any}
-                >
-                  {activeApp === "claude-desktop" ? (
-                    <ClaudeDesktopRouteToggle />
-                  ) : (
-                    settingsData?.enableLocalProxy && (
-                      <ProxyToggle activeApp={activeApp} />
-                    )
-                  )}
-                  {activeApp !== "claude-desktop" &&
-                    settingsData?.enableFailoverToggle && (
-                      <FailoverToggle activeApp={activeApp} />
+          <div className="no-drag inline-flex items-center justify-self-center gap-3">
+            <AppSwitcher
+              activeApp={activeApp}
+              onSwitch={switchApp}
+              visibleApps={visibleApps}
+            />
+            <div className="inline-flex gap-1 rounded-xl bg-muted p-1">
+              {views.map((view) => {
+                const Icon = view.icon;
+                return (
+                  <button
+                    className={cn(
+                      "grid h-8 w-10 place-items-center rounded-md text-muted-foreground transition-all duration-200 hover:bg-background/50 hover:text-foreground",
+                      currentView === view.id &&
+                        "bg-background text-foreground shadow-sm",
                     )}
-                </div>
+                    key={view.id}
+                    onClick={() => setCurrentView(view.id)}
+                    title={view.label}
+                    type="button"
+                  >
+                    <Icon className="h-5 w-5" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="no-drag inline-flex items-center justify-end gap-3">
+            <button
+              className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              disabled={busy}
+              onClick={() => void refresh()}
+              title="刷新"
+              type="button"
+            >
+              <RefreshCw className={cn("h-5 w-5", busy && "animate-spin")} />
+            </button>
+            <button
+              className="grid h-10 w-10 place-items-center rounded-full bg-orange-500 text-white shadow-lg shadow-orange-500/30 transition-all duration-200 hover:bg-orange-600 active:scale-95 disabled:opacity-60"
+              disabled={busy}
+              onClick={primaryAction}
+              title={primaryTitle()}
+              type="button"
+            >
+              {currentView === "proxy" && state?.proxy.running ? (
+                <CircleOff className="h-5 w-5" />
+              ) : currentView === "proxy" ? (
+                <Play className="h-5 w-5" />
+              ) : (
+                <Plus className="h-6 w-6" />
               )}
-            <div
-              ref={toolbarRef}
-              className="flex flex-1 min-w-0 overflow-x-hidden items-center py-4 pr-2"
+            </button>
+          </div>
+        </header>
+
+        <section className="min-h-0 flex-1 overflow-y-auto px-[54px] pb-10">
+          {currentView === "providers" && renderProviders()}
+          {currentView === "launchers" && renderLaunchers()}
+          {currentView === "extensions" && renderExtensions()}
+          {currentView === "proxy" && renderProxy()}
+        </section>
+      </section>
+
+      {sheet && renderSheet()}
+      {message && (
+        <div className="fixed bottom-7 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-5 py-3 text-sm font-medium text-white shadow-xl dark:bg-zinc-100 dark:text-zinc-950">
+          {message}
+        </div>
+      )}
+    </main>
+  );
+
+  function primaryTitle() {
+    if (currentView === "providers") return "新增 Provider";
+    if (currentView === "launchers") return "新增 Launcher";
+    if (currentView === "extensions") return "新增 MCP";
+    return state?.proxy.running ? "停止代理" : "启动代理";
+  }
+
+  function renderProviders() {
+    if (providers.length === 0) {
+      return (
+        <EmptyState
+          action="新增 Provider"
+          icon={<Wrench className="h-6 w-6" />}
+          onAction={() => openProvider()}
+          title="暂无 Provider"
+        />
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        {providers.map((profile) => {
+          const isCurrent = profile.id === selectedProvider?.id;
+          const relatedLaunchers = launchers.filter(
+            (launcher) => launcher.providerProfileId === profile.id,
+          );
+          return (
+            <article
+              className={cn(
+                "group relative overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground transition-all duration-300 hover:border-border-active hover:shadow-sm",
+                isCurrent && "border-blue-500/60 shadow-sm shadow-blue-500/10",
+              )}
+              key={profile.id}
+              onClick={() => setSelectedProviderId(profile.id)}
             >
               <div
-                className="flex shrink-0 items-center gap-1.5 ml-auto"
-                style={{ WebkitAppRegion: "no-drag" } as any}
-              >
-                {currentView === "prompts" && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => promptPanelRef.current?.openAdd()}
-                    className="hover:bg-black/5 dark:hover:bg-white/5"
+                className={cn(
+                  "pointer-events-none absolute inset-0 bg-gradient-to-r from-blue-500/10 to-transparent transition-opacity duration-500",
+                  isCurrent ? "opacity-100" : "opacity-0",
+                )}
+              />
+              <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-1 items-center gap-2">
+                  <button
+                    aria-label="排序"
+                    className="-ml-1.5 shrink-0 cursor-grab p-1.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                    type="button"
                   >
-                    <Plus className="w-4 h-4 mr-2" />
-                    {t("prompts.add")}
-                  </Button>
-                )}
-                {currentView === "mcp" && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => mcpPanelRef.current?.openImport()}
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <Download className="w-4 h-4 mr-2" />
-                      {t("mcp.importExisting")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => mcpPanelRef.current?.openAdd()}
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <Plus className="w-4 h-4 mr-2" />
-                      {t("mcp.addMcp")}
-                    </Button>
-                  </>
-                )}
-                {currentView === "skills" && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        unifiedSkillsPanelRef.current?.openRestoreFromBackup()
-                      }
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <History className="w-4 h-4 mr-2" />
-                      {t("skills.restoreFromBackup.button")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        unifiedSkillsPanelRef.current?.openInstallFromZip()
-                      }
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <FolderArchive className="w-4 h-4 mr-2" />
-                      {t("skills.installFromZip.button")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        unifiedSkillsPanelRef.current?.openImport()
-                      }
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <Download className="w-4 h-4 mr-2" />
-                      {t("skills.import")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setCurrentView("skillsDiscovery")}
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <Search className="w-4 h-4 mr-2" />
-                      {t("skills.discover")}
-                    </Button>
-                  </>
-                )}
-                {currentView === "skillsDiscovery" && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => skillsPageRef.current?.refresh()}
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <RefreshCw className="w-4 h-4 mr-2" />
-                      {t("skills.refresh")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => skillsPageRef.current?.openRepoManager()}
-                      className="hover:bg-black/5 dark:hover:bg-white/5"
-                    >
-                      <Settings className="w-4 h-4 mr-2" />
-                      {t("skills.repoManager")}
-                    </Button>
-                  </>
-                )}
-                {currentView === "providers" && (
-                  <>
-                    <AppSwitcher
-                      activeApp={activeApp}
-                      onSwitch={setActiveApp}
-                      visibleApps={visibleApps}
-                      compact={isToolbarCompact}
+                    <GripVertical className="h-4 w-4" />
+                  </button>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-muted transition-transform duration-300 group-hover:scale-105">
+                    <ProviderIcon
+                      icon={profile.app === "claude" ? "claude" : "openai"}
+                      name={profile.name}
+                      size={20}
                     />
-
-                    <div className="flex items-center gap-1 p-1 bg-muted rounded-xl">
-                      <AnimatePresence mode="wait">
-                        <motion.div
-                          key={
-                            activeApp === "openclaw"
-                              ? "openclaw"
-                              : activeApp === "hermes"
-                                ? "hermes"
-                                : "default"
-                          }
-                          className="flex items-center gap-1"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.15 }}
-                        >
-                          {activeApp === "hermes" ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("skills")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("skills.manage")}
-                              >
-                                <Wrench className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("hermesMemory")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("hermes.memory.title")}
-                              >
-                                <Brain className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => void openHermesWebUI()}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("hermes.webui.open")}
-                              >
-                                <LayoutDashboard className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("mcp")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("mcp.title")}
-                              >
-                                <McpIcon size={16} />
-                              </Button>
-                            </>
-                          ) : activeApp === "openclaw" ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("workspace")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("workspace.manage")}
-                              >
-                                <FolderOpen className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("openclawEnv")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("openclaw.env.title")}
-                              >
-                                <KeyRound className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("openclawTools")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("openclaw.tools.title")}
-                              >
-                                <Shield className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("openclawAgents")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("openclaw.agents.title")}
-                              >
-                                <Cpu className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("sessions")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("sessionManager.title")}
-                              >
-                                <History className="w-4 h-4" />
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("skills")}
-                                className={cn(
-                                  "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5",
-                                  "transition-all duration-200 ease-in-out overflow-hidden",
-                                  hasSkillsSupport
-                                    ? "opacity-100 w-8 scale-100 px-2"
-                                    : "opacity-0 w-0 scale-75 pointer-events-none px-0 -ml-1",
-                                )}
-                                title={t("skills.manage")}
-                              >
-                                <Wrench className="flex-shrink-0 w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("prompts")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("prompts.manage")}
-                              >
-                                <Book className="w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("sessions")}
-                                className={cn(
-                                  "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5",
-                                  "transition-all duration-200 ease-in-out overflow-hidden",
-                                  hasSessionSupport
-                                    ? "opacity-100 w-8 scale-100 px-2"
-                                    : "opacity-0 w-0 scale-75 pointer-events-none px-0 -ml-1",
-                                )}
-                                title={t("sessionManager.title")}
-                              >
-                                <History className="flex-shrink-0 w-4 h-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setCurrentView("mcp")}
-                                className="text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 w-8 px-2"
-                                title={t("mcp.title")}
-                              >
-                                <McpIcon size={16} />
-                              </Button>
-                            </>
-                          )}
-                        </motion.div>
-                      </AnimatePresence>
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex min-h-7 flex-wrap items-center gap-2">
+                      <h2 className="truncate text-base font-semibold leading-none">
+                        {profile.name}
+                      </h2>
+                      <Badge>{profile.protocol}</Badge>
+                      {!profile.enabled && <Badge muted>Disabled</Badge>}
                     </div>
-
-                    <Button
-                      onClick={() => setIsAddOpen(true)}
-                      size="icon"
-                      className={`ml-2 ${addActionButtonClass}`}
+                    <button
+                      className="block max-w-[560px] truncate text-left text-sm text-blue-500 hover:underline"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copyText(profile.baseUrl);
+                      }}
+                      type="button"
                     >
-                      <Plus className="w-5 h-5" />
-                    </Button>
-                  </>
+                      {profile.baseUrl}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-6">
+                  <div className="hidden min-w-[190px] text-right text-sm text-muted-foreground md:block">
+                    <div className="truncate font-medium text-foreground">
+                      {profile.defaultModel}
+                    </div>
+                    <div>{relatedLaunchers.length} launcher</div>
+                  </div>
+                  <div
+                    className="flex flex-shrink-0 items-center gap-1.5 opacity-0 pointer-events-none group-hover:opacity-100 group-focus-within:opacity-100 group-hover:pointer-events-auto group-focus-within:pointer-events-auto transition-opacity duration-200"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <ProviderActions
+                      appId={activeApp}
+                      isCurrent={isCurrent}
+                      canDelete={!isCurrent}
+                      onSwitch={() => setSelectedProviderId(profile.id)}
+                      onEdit={() => openProvider(profile)}
+                      onDuplicate={() =>
+                        void runAction(async () => {
+                          await invoke("save_provider_profile", {
+                            profile: {
+                              ...cloneProvider(profile),
+                              id: `${profile.id}-copy-${Date.now()}`,
+                              name: `${profile.name} Copy`,
+                            },
+                          });
+                          return "已复制 Provider";
+                        })
+                      }
+                      onDelete={() => {
+                        if (
+                          !window.confirm(
+                            "删除 Provider 会移除引用它的 Launcher，是否继续？",
+                          )
+                        )
+                          return;
+                        void runAction(async () => {
+                          await invoke("delete_provider_profile", {
+                            id: profile.id,
+                          });
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderLaunchers() {
+    if (launchers.length === 0) {
+      return (
+        <EmptyState
+          action="新增 Launcher"
+          icon={<Terminal className="h-6 w-6" />}
+          onAction={() => openLauncher()}
+          title="暂无 Launcher"
+        />
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        {launchers.map((launcher) => {
+          const provider = providers.find(
+            (item) => item.id === launcher.providerProfileId,
+          );
+          const isCurrent = launcher.id === selectedLauncher?.id;
+          const path = `${state?.binDir}/${launcher.launcherName}`;
+          return (
+            <article
+              className={cn(
+                "group relative overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground transition-all duration-300 hover:border-border-active hover:shadow-sm",
+                isCurrent && "border-blue-500/60 shadow-sm shadow-blue-500/10",
+              )}
+              key={launcher.id}
+              onClick={() => setSelectedLauncherId(launcher.id)}
+            >
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-0 bg-gradient-to-r from-blue-500/10 to-transparent transition-opacity duration-500",
+                  isCurrent ? "opacity-100" : "opacity-0",
+                )}
+              />
+              <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-1 items-center gap-2">
+                  <button
+                    aria-label="排序"
+                    className="-ml-1.5 shrink-0 cursor-grab p-1.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                    type="button"
+                  >
+                    <GripVertical className="h-4 w-4" />
+                  </button>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-muted transition-transform duration-300 group-hover:scale-105">
+                    <Terminal className="h-5 w-5 text-blue-500" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex min-h-7 flex-wrap items-center gap-2">
+                      <h2 className="truncate text-base font-semibold leading-none">
+                        {launcher.name}
+                      </h2>
+                      <Badge>{launcher.launcherName}</Badge>
+                      {launcher.proxyMode === "profile-proxy" && (
+                        <Badge>需要路由</Badge>
+                      )}
+                    </div>
+                    <button
+                      className="block max-w-[620px] truncate text-left text-sm text-blue-500 hover:underline"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copyText(path);
+                      }}
+                      type="button"
+                    >
+                      {path}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-6">
+                  <div className="hidden min-w-[210px] text-right text-sm text-muted-foreground md:block">
+                    <div className="truncate font-medium text-foreground">
+                      {provider?.name ?? "未绑定 Provider"}
+                    </div>
+                    <div>
+                      MCP {launcher.mcpServerIds.length} · Skills{" "}
+                      {launcher.skillIds.length}
+                    </div>
+                  </div>
+                  <CardActions>
+                    <button
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-500 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-600 disabled:opacity-60"
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void runAction(async () => {
+                          const generatedPath = await invoke<string>(
+                            "generate_launcher",
+                            { profileId: launcher.id },
+                          );
+                          return `已生成 ${generatedPath}`;
+                        });
+                      }}
+                      type="button"
+                    >
+                      {busy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4" />
+                      )}
+                      生成
+                    </button>
+                    <button
+                      className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openLauncher(launcher);
+                      }}
+                      title="编辑"
+                      type="button"
+                    >
+                      <Pencil className="h-5 w-5" />
+                    </button>
+                    <button
+                      className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copyText(
+                          `${state?.proxy.listenUrl}/${activeApp}/${launcher.id}`,
+                        );
+                      }}
+                      title="复制代理地址"
+                      type="button"
+                    >
+                      <Copy className="h-5 w-5" />
+                    </button>
+                    <button
+                      className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-500"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (!window.confirm("删除这个 Launcher？")) return;
+                        void runAction(async () => {
+                          await invoke("delete_launch_profile", {
+                            id: launcher.id,
+                          });
+                        });
+                      }}
+                      title="删除"
+                      type="button"
+                    >
+                      <Trash2 className="h-5 w-5" />
+                    </button>
+                  </CardActions>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderExtensions() {
+    return (
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-border bg-card p-4">
+          <PanelHeader
+            action="新增 MCP"
+            icon={<Paperclip className="h-5 w-5" />}
+            onAction={() => setSheet({ kind: "mcp", title: "新增 MCP Server" })}
+            title="MCP Servers"
+          />
+          <div className="mt-4 space-y-3">
+            {mcpServers.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                还没有 MCP Server。
+              </p>
+            ) : (
+              mcpServers.map((server) => (
+                <CompactRow
+                  key={server.id}
+                  meta={server.id}
+                  onDelete={() =>
+                    void runAction(async () => {
+                      await invoke("delete_mcp_server", { id: server.id });
+                    })
+                  }
+                  title={server.name}
+                />
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-border bg-card p-4">
+          <PanelHeader
+            action="新增 Skill"
+            icon={<BookOpen className="h-5 w-5" />}
+            onAction={() => setSheet({ kind: "skill", title: "新增 Skill" })}
+            title="Skills"
+          />
+          <div className="mt-4 space-y-3">
+            {skills.length === 0 ? (
+              <p className="text-sm text-muted-foreground">还没有 Skill。</p>
+            ) : (
+              skills.map((skill) => (
+                <CompactRow
+                  key={skill.id}
+                  meta={skill.directory}
+                  onDelete={() =>
+                    void runAction(async () => {
+                      await invoke("delete_skill_entry", { id: skill.id });
+                    })
+                  }
+                  title={skill.name}
+                />
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function renderProxy() {
+    const routes = launchers.map((launcher) => ({
+      ...launcher,
+      url: `${state?.proxy.listenUrl}/${activeApp}/${launcher.id}`,
+    }));
+
+    return (
+      <div className="space-y-5">
+        <article
+          className={cn(
+            "relative overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground transition-all duration-300",
+            state?.proxy.running &&
+              "border-emerald-500/60 shadow-sm shadow-emerald-500/10",
+          )}
+        >
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-0 bg-gradient-to-r from-emerald-500/10 to-transparent transition-opacity duration-500",
+              state?.proxy.running ? "opacity-100" : "opacity-0",
+            )}
+          />
+          <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-lg border border-border bg-muted">
+                {state?.proxy.running ? (
+                  <CheckCircle2 className="h-6 w-6 text-emerald-500" />
+                ) : (
+                  <CircleOff className="h-6 w-6 text-muted-foreground" />
                 )}
               </div>
+              <div>
+                <h2 className="text-base font-semibold">
+                  {state?.proxy.running
+                    ? "Profile Proxy Running"
+                    : "Profile Proxy Stopped"}
+                </h2>
+                <button
+                  className="mt-1 text-sm text-blue-500 hover:underline"
+                  onClick={() =>
+                    state?.proxy.listenUrl &&
+                    void copyText(state.proxy.listenUrl)
+                  }
+                  type="button"
+                >
+                  {state?.proxy.listenUrl}
+                </button>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-500 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-600 disabled:opacity-60"
+                disabled={busy}
+                onClick={() => void toggleProxy()}
+                type="button"
+              >
+                {state?.proxy.running ? "停止代理" : "启动代理"}
+              </button>
+              <button
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium transition-colors hover:bg-muted"
+                disabled={busy}
+                onClick={() =>
+                  void runAction(async () => {
+                    const paths = await invoke<string[]>(
+                      "generate_all_launchers",
+                    );
+                    return `已生成 ${paths.length} 个启动入口`;
+                  })
+                }
+                type="button"
+              >
+                <Archive className="h-4 w-4" />
+                生成全部
+              </button>
             </div>
           </div>
+        </article>
+
+        <div className="space-y-3">
+          {routes.map((route) => (
+            <CompactRow
+              key={route.id}
+              meta={route.url}
+              onCopy={() => void copyText(route.url)}
+              title={route.name}
+            />
+          ))}
         </div>
-      </header>
+      </div>
+    );
+  }
 
-      <main className="flex-1 min-h-0 flex flex-col overflow-y-auto animate-fade-in">
-        {isOpenClawView && openclawHealthWarnings.length > 0 && (
-          <OpenClawHealthBanner warnings={openclawHealthWarnings} />
-        )}
-        {renderContent()}
-      </main>
+  function renderSheet() {
+    if (!sheet) return null;
+    const currentSheet = sheet;
 
-      <AddProviderDialog
-        open={isAddOpen}
-        onOpenChange={setIsAddOpen}
-        appId={activeApp}
-        onSubmit={addProvider}
-      />
-
-      <EditProviderDialog
-        open={Boolean(editingProvider)}
-        provider={effectiveEditingProvider}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingProvider(null);
+    if (currentSheet.kind === "provider") {
+      return (
+        <FullScreenPanel
+          isOpen={true}
+          title={currentSheet.title}
+          onClose={() => setSheet(null)}
+          footer={
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setSheet(null)}
+                className="border-border/20 hover:bg-accent hover:text-accent-foreground"
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                form="provider-form"
+                disabled={busy}
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Plus className="mr-2 h-4 w-4" />
+                {selectedProviderId ? "保存" : "新增"}
+              </Button>
+            </>
           }
-        }}
-        onSubmit={handleEditProvider}
-        appId={activeApp}
-        isProxyTakeover={isProxyRunning && isCurrentAppTakeoverActive}
-      />
+        >
+          {renderProviderForm()}
+        </FullScreenPanel>
+      );
+    }
 
-      {effectiveUsageProvider && (
-        <UsageScriptModal
-          key={effectiveUsageProvider.id}
-          provider={effectiveUsageProvider}
-          appId={activeApp}
-          isOpen={Boolean(usageProvider)}
-          onClose={() => setUsageProvider(null)}
-          onSave={(script) => {
-            if (usageProvider) {
-              void saveUsageScript(usageProvider, script);
+    return (
+      <div className="fixed inset-0 z-40 grid place-items-center bg-black/30 p-6">
+        <section className="w-full max-w-xl rounded-xl border border-border bg-background p-5 shadow-2xl">
+          <div className="mb-5 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">{currentSheet.title}</h2>
+            <button
+              className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => setSheet(null)}
+              type="button"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          {currentSheet.kind === "launcher" && renderLauncherForm()}
+          {currentSheet.kind === "mcp" && renderMcpForm()}
+          {currentSheet.kind === "skill" && renderSkillForm()}
+        </section>
+      </div>
+    );
+  }
+
+  function renderProviderForm() {
+    return (
+      <form
+        id="provider-form"
+        className="space-y-6"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runAction(async () => {
+            const profile =
+              !selectedProviderId &&
+              providers.some((item) => item.id === providerDraft.id)
+                ? { ...providerDraft, id: `${providerDraft.id}-${Date.now()}` }
+                : providerDraft;
+            await invoke("save_provider_profile", { profile });
+          }, true);
+        }}
+      >
+        <section className="space-y-3">
+          <div className="flex justify-center">
+            <button
+              type="button"
+              className="flex h-20 w-20 cursor-pointer items-center justify-center rounded-xl border-2 border-muted bg-muted/30 p-3 transition-colors hover:border-primary hover:bg-muted/50"
+              title="Provider 图标"
+            >
+              <ProviderIcon
+                icon={providerDraft.app === "claude" ? "claude" : "openai"}
+                name={providerDraft.name || "Provider"}
+                size={48}
+              />
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <span className="text-sm font-medium">Provider 预设</span>
+            <div className="flex flex-wrap gap-2">
+              {providerPresetsFor(activeApp).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setProviderDraft(preset.profile)}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+                    providerDraft.id === preset.profile.id
+                      ? "bg-blue-500 text-white dark:bg-blue-600"
+                      : "bg-accent text-muted-foreground hover:bg-accent/80",
+                  )}
+                >
+                  <ProviderIcon
+                    icon={preset.profile.app === "claude" ? "claude" : "openai"}
+                    name={preset.profile.name}
+                    size={14}
+                  />
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setProviderDraft(emptyProvider(activeApp))}
+                className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/80"
+              >
+                自定义
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              选择预设后可继续调整下方字段。
+            </p>
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field label="名称">
+              <Input
+                onChange={(event) =>
+                  setProviderDraft((current) => ({
+                    ...current,
+                    name: event.target.value,
+                    id:
+                      selectedProviderId ||
+                      toId(event.target.value) ||
+                      current.id,
+                  }))
+                }
+                value={providerDraft.name}
+              />
+            </Field>
+            <Field label="ID">
+              <Input
+                onChange={(event) =>
+                  setProviderDraft((current) => ({
+                    ...current,
+                    id: toId(event.target.value) || current.id,
+                  }))
+                }
+                value={providerDraft.id}
+              />
+            </Field>
+          </div>
+
+          <Field label="网站 / Base URL">
+            <Input
+              onChange={(event) =>
+                setProviderDraft((current) => ({
+                  ...current,
+                  baseUrl: event.target.value,
+                }))
+              }
+              value={providerDraft.baseUrl}
+            />
+          </Field>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="协议">
+              <Input
+                onChange={(event) =>
+                  setProviderDraft((current) => ({
+                    ...current,
+                    protocol: event.target.value,
+                  }))
+                }
+                value={providerDraft.protocol}
+              />
+            </Field>
+            <Field label="默认模型">
+              <Input
+                onChange={(event) =>
+                  setProviderDraft((current) => ({
+                    ...current,
+                    defaultModel: event.target.value,
+                  }))
+                }
+                value={providerDraft.defaultModel}
+              />
+            </Field>
+          </div>
+
+          <Field label="Secret ref">
+            <Input
+              onChange={(event) =>
+                setProviderDraft((current) => ({
+                  ...current,
+                  secretRef: event.target.value,
+                }))
+              }
+              value={providerDraft.secretRef}
+            />
+          </Field>
+
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              checked={providerDraft.enabled}
+              onChange={(event) =>
+                setProviderDraft((current) => ({
+                  ...current,
+                  enabled: event.target.checked,
+                }))
+              }
+              type="checkbox"
+            />
+            启用 Provider
+          </label>
+        </section>
+      </form>
+    );
+  }
+
+  function renderLauncherForm() {
+    return (
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runAction(async () => {
+            await invoke("save_launch_profile", { profile: launcherDraft });
+          }, true);
+        }}
+      >
+        <Field label="名称">
+          <Input
+            onChange={(event) =>
+              setLauncherDraft((current) => ({
+                ...current,
+                name: event.target.value,
+                id:
+                  selectedLauncherId || toId(event.target.value) || current.id,
+              }))
             }
-          }}
+            value={launcherDraft.name}
+          />
+        </Field>
+        <Field label="启动命令名">
+          <Input
+            onChange={(event) =>
+              setLauncherDraft((current) => ({
+                ...current,
+                launcherName: event.target.value,
+              }))
+            }
+            value={launcherDraft.launcherName}
+          />
+        </Field>
+        <Field label="Provider">
+          <select
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            onChange={(event) =>
+              setLauncherDraft((current) => ({
+                ...current,
+                providerProfileId: event.target.value,
+              }))
+            }
+            value={launcherDraft.providerProfileId}
+          >
+            {providers.map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <PickerGroup
+          items={mcpServers.map((server) => ({
+            id: server.id,
+            name: server.name,
+            checked: launcherDraft.mcpServerIds.includes(server.id),
+          }))}
+          label="MCP"
+          onToggle={(id) =>
+            setLauncherDraft((current) => ({
+              ...current,
+              mcpServerIds: current.mcpServerIds.includes(id)
+                ? current.mcpServerIds.filter((item) => item !== id)
+                : [...current.mcpServerIds, id],
+            }))
+          }
         />
-      )}
+        <PickerGroup
+          items={skills.map((skill) => ({
+            id: skill.id,
+            name: skill.name,
+            checked: launcherDraft.skillIds.includes(skill.id),
+          }))}
+          label="Skills"
+          onToggle={(id) =>
+            setLauncherDraft((current) => ({
+              ...current,
+              skillIds: current.skillIds.includes(id)
+                ? current.skillIds.filter((item) => item !== id)
+                : [...current.skillIds, id],
+            }))
+          }
+        />
+        <FormActions />
+      </form>
+    );
+  }
 
-      <ConfirmDialog
-        isOpen={Boolean(confirmAction)}
-        title={
-          confirmAction?.action === "remove"
-            ? t("confirm.removeProvider")
-            : t("confirm.deleteProvider")
-        }
-        message={
-          confirmAction
-            ? confirmAction.action === "remove"
-              ? t("confirm.removeProviderMessage", {
-                  name: confirmAction.provider.name,
-                })
-              : t("confirm.deleteProviderMessage", {
-                  name: confirmAction.provider.name,
-                })
-            : ""
-        }
-        onConfirm={() => void handleConfirmAction()}
-        onCancel={() => setConfirmAction(null)}
-      />
-
-      <ConfirmDialog
-        isOpen={launchDashboardOpen}
-        title={t("hermes.webui.launchConfirmTitle")}
-        message={t("hermes.webui.launchConfirmMessage")}
-        confirmText={t("hermes.webui.launchConfirmAction")}
-        variant="info"
-        onConfirm={() => {
-          setLaunchDashboardOpen(false);
-          void (async () => {
-            try {
-              await hermesApi.launchDashboard();
-              toast.success(t("hermes.webui.launching"));
-            } catch (error) {
-              toast.error(t("hermes.webui.launchFailed"), {
-                description: extractErrorMessage(error) || undefined,
-              });
-            }
-          })();
+  function renderMcpForm() {
+    return (
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runAction(async () => {
+            const config = JSON.parse(mcpDraft) as unknown;
+            const id = toId(mcpName);
+            await invoke("save_mcp_server", {
+              server: { id, name: mcpName, config },
+            });
+          }, true);
         }}
-        onCancel={() => setLaunchDashboardOpen(false)}
-      />
+      >
+        <Field label="名称">
+          <Input
+            onChange={(event) => setMcpName(event.target.value)}
+            value={mcpName}
+          />
+        </Field>
+        <Field label="配置 JSON">
+          <textarea
+            className="min-h-40 w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
+            onChange={(event) => setMcpDraft(event.target.value)}
+            value={mcpDraft}
+          />
+        </Field>
+        <FormActions />
+      </form>
+    );
+  }
 
-      <DeepLinkImportDialog />
-      <FirstRunNoticeDialog />
+  function renderSkillForm() {
+    return (
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runAction(async () => {
+            const id = toId(
+              skillDirectory.split("/").filter(Boolean).pop() ?? "skill",
+            );
+            await invoke("save_skill_entry", {
+              skill: {
+                id,
+                name: id,
+                directory: skillDirectory,
+              },
+            });
+          }, true);
+        }}
+      >
+        <Field label="Skill 目录">
+          <Input
+            onChange={(event) => setSkillDirectory(event.target.value)}
+            placeholder="~/.cc-switch/skills/name"
+            value={skillDirectory}
+          />
+        </Field>
+        <FormActions />
+      </form>
+    );
+  }
+}
+
+function Badge({
+  children,
+  muted,
+}: {
+  children: React.ReactNode;
+  muted?: boolean;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold",
+        muted
+          ? "bg-muted text-muted-foreground"
+          : "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function CardActions({ children }: { children: React.ReactNode }) {
+  return <div className="flex items-center gap-1">{children}</div>;
+}
+
+function EmptyState({
+  action,
+  icon,
+  onAction,
+  title,
+}: {
+  action: string;
+  icon: React.ReactNode;
+  onAction: () => void;
+  title: string;
+}) {
+  return (
+    <div className="grid min-h-[220px] place-items-center rounded-xl border border-dashed border-border bg-card p-8 text-center">
+      <div>
+        <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-xl bg-muted text-muted-foreground">
+          {icon}
+        </div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        <button
+          className="mt-4 inline-flex h-9 items-center gap-2 rounded-md bg-blue-500 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-600"
+          onClick={onAction}
+          type="button"
+        >
+          <Plus className="h-4 w-4" />
+          {action}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PanelHeader({
+  action,
+  icon,
+  onAction,
+  title,
+}: {
+  action: string;
+  icon: React.ReactNode;
+  onAction: () => void;
+  title: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground">{icon}</span>
+        <h2 className="text-base font-semibold">{title}</h2>
+      </div>
+      <button
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-sm transition-colors hover:bg-muted"
+        onClick={onAction}
+        type="button"
+      >
+        <Plus className="h-4 w-4" />
+        {action}
+      </button>
+    </div>
+  );
+}
+
+function CompactRow({
+  meta,
+  onCopy,
+  onDelete,
+  title,
+}: {
+  meta: string;
+  onCopy?: () => void;
+  onDelete?: () => void;
+  title: string;
+}) {
+  return (
+    <article className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+      <div className="min-w-0">
+        <h3 className="truncate text-sm font-semibold">{title}</h3>
+        <p className="mt-1 truncate text-sm text-muted-foreground">{meta}</p>
+      </div>
+      <div className="flex items-center gap-1">
+        {onCopy && (
+          <button
+            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={onCopy}
+            type="button"
+          >
+            <Copy className="h-4 w-4" />
+          </button>
+        )}
+        {onDelete && (
+          <button
+            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-500"
+            onClick={onDelete}
+            type="button"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function Field({
+  children,
+  label,
+}: {
+  children: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <label className="block space-y-2 text-sm font-medium">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Input({
+  onChange,
+  placeholder,
+  value,
+}: {
+  onChange: React.ChangeEventHandler<HTMLInputElement>;
+  placeholder?: string;
+  value: string;
+}) {
+  return (
+    <input
+      className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+      onChange={onChange}
+      placeholder={placeholder}
+      value={value}
+    />
+  );
+}
+
+function PickerGroup({
+  items,
+  label,
+  onToggle,
+}: {
+  items: Array<{ id: string; name: string; checked: boolean }>;
+  label: string;
+  onToggle: (id: string) => void;
+}) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      <span className="text-sm font-medium">{label}</span>
+      <div className="flex flex-wrap gap-2">
+        {items.map((item) => (
+          <label
+            className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
+            key={item.id}
+          >
+            <input
+              checked={item.checked}
+              onChange={() => onToggle(item.id)}
+              type="checkbox"
+            />
+            {item.name}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FormActions() {
+  return (
+    <div className="flex justify-end gap-2 pt-2">
+      <button
+        className="inline-flex h-9 items-center rounded-md bg-blue-500 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-600"
+        type="submit"
+      >
+        保存
+      </button>
     </div>
   );
 }
